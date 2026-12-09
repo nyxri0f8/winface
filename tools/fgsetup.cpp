@@ -7,7 +7,8 @@
 //   verify                     check the saved password with Windows
 //   mode off|test|lock
 //   set <Setting> <value>      Camera | SearchMs | ChallengeMs | MaxFails | Strictness | Sounds
-//   test [--json]              full face check (scan + liveness + head turn) without signing in
+//                              PassiveMode (0 = standard, 1 = passive)
+//   test [--json]              preview the configured liveness checks without signing in
 //   erase                      delete faces, stored password (+ its TPM keys), log contents and all settings
 //   intruders [get <id> | delete <id|all>]   encrypted intruder photos (list / view / delete)
 //   unlock-reset               clear a face-unlock lockout (the app, after UAC)
@@ -405,7 +406,7 @@ static int erase() {
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WinFace", 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS) {
         for (const wchar_t* v : {L"UserSid", L"TestMode", L"Scenarios", L"Camera", L"SearchMs", L"ChallengeMs", L"MaxFails",
                                  L"Strictness", L"Sounds", L"Action", L"FlashCheck", L"PinAfterRestart", L"PinAfterHours",
-                                 L"IntruderPhotos", L"CameraInstance", L"ExtraChecks"})
+                                 L"IntruderPhotos", L"CameraInstance", L"ExtraChecks", L"PassiveMode"})
             RegDeleteValueW(k, v);
         RegCloseKey(k);
     }
@@ -700,6 +701,9 @@ static int set_setting(const std::wstring& name, const std::wstring& val) {
                name == L"Action" || name == L"FlashCheck" || name == L"PinAfterRestart" || name == L"PinAfterHours" ||
                name == L"ExtraChecks") {
         set_reg(name.c_str(), (DWORD)_wtoi(val.c_str()));   // the lock screen clamps every value to a safe range
+    } else if (name == L"PassiveMode") {
+        if (val != L"0" && val != L"1") return fail("PassiveMode must be 0 (standard) or 1 (passive)", 1);
+        if (!set_reg(L"PassiveMode", val == L"1" ? 1 : 0)) return fail("cannot save PassiveMode (run as administrator)", 2);
     } else if (name == L"IntruderPhotos") {
         bool on = _wtoi(val.c_str()) == 1;
         std::wstring err;
@@ -733,11 +737,13 @@ static int status() {
                  c.pin_after_restart ? "true" : "false", c.pin_after_hours, c.intruder_photos ? "true" : "false",
                  c.events_task ? "true" : "false", c.camera_instance.empty() ? "false" : "true", ls.fails, fgcp::intruder_list().size(),
                  c.extra_checks);
-        emit(std::string(b) + "\"locked\":" + jstr(lock) + ",\"camera_changed\":" + jstr(ls.camera_changed) + ",\"faces\":" + faces + "]}");
+        emit(std::string(b) + "\"passive_mode\":" + (c.passive_mode ? "true" : "false") +
+             ",\"locked\":" + jstr(lock) + ",\"camera_changed\":" + jstr(ls.camera_changed) + ",\"faces\":" + faces + "]}");
     } else {
         printf("mode: %s  faces: %zu/%zu  password: %s  camera: %ls\n", m, p.size(), kMaxProfiles, pw ? "saved" : "none", c.camera.c_str());
         printf("search %lu ms, head turn %lu ms, max fails %lu, strictness %lu, sounds %d\n", c.search_ms, c.challenge_ms,
                c.max_fails, c.strictness, c.sounds);
+        printf("liveness mode: %s\n", c.passive_mode ? "passive" : "standard");
     }
     return 0;
 }
@@ -753,7 +759,7 @@ static int cameras() {
     return 0;
 }
 
-// full face check exactly like the lock screen, but it never signs anyone in
+// preview face verification and enabled extra checks, without signing anyone in
 static int test() {
     auto cfg = fgcp::Config::load();
     Profiles profiles;
@@ -768,8 +774,9 @@ static int test() {
     prm.match = cfg.match_threshold();
     prm.search_timeout_ms = cfg.search_ms;
     prm.challenge_timeout_ms = cfg.challenge_ms;
-    prm.action = cfg.action;
-    prm.flash_mode = (int)cfg.flash;
+    prm.passive_mode = cfg.passive_mode;
+    prm.action = cfg.action && cfg.extra_checks != 0;
+    prm.flash_mode = cfg.extra_checks != 0 ? (int)cfg.flash : 0;
     Engine eng(e.rec, e.tex, profiles, prm);
     eng.reset(now_ms());
     Image frame;

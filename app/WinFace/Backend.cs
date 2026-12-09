@@ -87,6 +87,7 @@ public record Status(string Mode, bool Linked, bool Password, string Camera, int
                      int Strictness, bool Sounds, List<(string Name, int Captures)> Faces)
 {
     // security (WinFace app -> Security)
+    public bool PassiveMode { get; init; }
     public bool Action { get; init; } = true;
     public int Flash { get; init; } = 1;              // 0 off, 1 measure, 2 enforce
     public int ExtraChecks { get; init; } = 1;        // 0 never, 1 randomly 2-3 a day + after 2 failures, 2 every unlock
@@ -108,6 +109,7 @@ public record Status(string Mode, bool Linked, bool Password, string Camera, int
         return new Status(e.Str("mode", "off"), e.Bool("linked"), e.Bool("password"), e.Str("camera"), (int)e.Num("search_ms", 7000),
                           (int)e.Num("challenge_ms", 3000), (int)e.Num("max_fails", 3), (int)e.Num("strictness"), e.Bool("sounds"), faces)
         {
+            PassiveMode = e.Bool("passive_mode"),
             Action = !e.TryGetProperty("action", out _) || e.Bool("action"),
             Flash = (int)e.Num("flash", 1),
             ExtraChecks = (int)e.Num("extra_checks", 1),

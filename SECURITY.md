@@ -29,6 +29,7 @@ In scope - please try to break these:
 
 Known limitations (reports are still welcome, but these are documented trade-offs, not surprises):
 - WinFace uses an ordinary colour webcam. It is **not as strong as Windows Hello** with an infrared camera; realistic 3D masks, identical twins and very similar relatives may be accepted.
+- Opting into Passive mode skips the random head turn and the 3D parallax check, reducing protection against photos and video replays.
 - A user who is **already an administrator** on the PC can read or change anything WinFace stores (as with any software on Windows).
 - The screen-flash check is new and ships in *Measure only* mode until it has been calibrated on more hardware.
 - Builds are not yet code-signed, so Smart App Control has to be off.

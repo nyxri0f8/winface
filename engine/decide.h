@@ -25,7 +25,8 @@ struct Params {
     float challenge_floor_drop = 0.08f, challenge_floor_min = 0.34f;
     int challenge_lows_allowed = 1;
     double search_timeout_ms = 7000, challenge_timeout_ms = 3000;
-    // second random action after the head turn: blink or open the mouth (a replay needs two random actions)
+    bool passive_mode = false;    // skip the head turn and parallax test
+    // random blink or open-mouth challenge, after the head turn when required
     bool action = true;
     float blink_drop = 0.60f;     // eyes count as closed below 60 % of their normal openness
     float mouth_open = 0.35f;     // inner-lip gap / mouth width
@@ -76,7 +77,7 @@ public:
     // one camera frame; `faces` sorted largest first (the engine only uses the nearest face)
     // frame_ts: when the camera delivered the frame (same clock); used to line frames up with the flash
     const Status& step(const Image& frame, const std::vector<Face>& faces, double now_ms, double frame_ts = -1);
-    // hold: the user cannot see the prompt yet (lock-screen curtain) - recognise, but do not start the head turn
+    // hold: the user cannot see the prompt yet (lock-screen curtain) - recognise, but wait before proceeding
     void set_hold(bool hold) { hold_ = hold; }
     const Status& status() const { return st_; }
 
@@ -84,6 +85,7 @@ private:
     const Status& fail(const std::string& why);
     const Status& timeouts(double now);
     void start_turn(const Face& f, int w, double now);
+    void start_action(double now);
     const Status& finish_flash(double now, const Face* f, int w);
     const Status& unlock(const std::string& how);
 
@@ -94,7 +96,7 @@ private:
     std::deque<float> ears_, mars_;      // recent openness, for the action baseline
     float ear0_ = 0.3f, mar0_ = 0.05f;
     bool closed_seen_ = false;
-    std::string turn_desc_;
+    std::string match_desc_;
 
     Recognizer& rec_;
     Texture& tex_;

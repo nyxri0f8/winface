@@ -40,8 +40,9 @@ struct Config {
     DWORD max_fails = 3;           // failed attempts before face stops        (1..5)
     DWORD strictness = 0;          // 0 balanced (0.42), 1 strict (0.48), 2 relaxed (0.38)
     bool sounds = true;
-    // extra liveness + lockout (WinFace app -> Security)
-    bool action = true;            // random blink / open-mouth after the head turn   ("Action")
+    // liveness + lockout (WinFace app -> Security)
+    bool passive_mode = false;     // skip the head turn and its 3D test ("PassiveMode")
+    bool action = true;            // random blink / open-mouth challenge            ("Action")
     DWORD flash = 1;               // screen-flash check: 0 off, 1 measure only, 2 enforce  ("FlashCheck")
     bool pin_after_restart = true; // face unlock only after one PIN/password sign-in since boot ("PinAfterRestart")
     DWORD pin_after_hours = 48;    // ... and when the PC was not unlocked for this long, 0 = never ("PinAfterHours")

@@ -10,7 +10,7 @@
     </Grid.RowDefinitions>
     <StackPanel>
       <TextBlock Text="Test" Style="{StaticResource H1}" />
-      <TextBlock Text="Runs the same face check as the lock screen, including the head turn. It never signs anyone in."
+      <TextBlock Text="Tries your liveness mode and previews enabled extra checks without signing you in."
                  Style="{StaticResource Sub}" />
     </StackPanel>
     <Grid Grid.Row="1" Margin="0,16">
