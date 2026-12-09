@@ -36,8 +36,15 @@
         <StackPanel>
           <TextBlock Text="Liveness checks" Style="{StaticResource H2}" />
           <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,14"
-                     Text="Always on: texture check (MiniFASNet) and a random head turn with a 3D test. The checks below make a replayed video or a deepfake much harder." />
-          <TextBlock Text="How often" Style="{StaticResource Body}" Margin="0,0,0,6" />
+                     Text="WinFace checks facial texture on every scan. Standard mode also requires a random head turn to verify facial depth." />
+          <CheckBox x:Name="PassiveMode" Style="{StaticResource Switch}" Click="OnPassiveMode">
+            <StackPanel>
+              <TextBlock Text="Passive mode" Style="{StaticResource Body}" />
+              <TextBlock Text="Skips the head turn and its 3D check, reducing protection against photo and video replays."
+                         Style="{StaticResource Sub}" FontSize="12" MaxWidth="600" />
+            </StackPanel>
+          </CheckBox>
+          <TextBlock Text="How often extra checks run" Style="{StaticResource Body}" Margin="0,20,0,6" />
           <Border Style="{StaticResource SegBar}">
             <StackPanel Orientation="Horizontal">
               <RadioButton x:Name="ExtraRandom" Style="{StaticResource Seg}" GroupName="extra" Content="Randomly, 2-3 times a day" Click="OnSave" />
@@ -50,7 +57,7 @@
           <CheckBox x:Name="Action" Style="{StaticResource Switch}" Click="OnSave">
             <StackPanel>
               <TextBlock Text="Random blink or open-mouth challenge" Style="{StaticResource Body}" />
-              <TextBlock Text="After the head turn you are asked to blink or open your mouth, chosen at random. A replay then needs two random actions."
+              <TextBlock Text="When an extra check runs, WinFace asks you to blink or open your mouth. In Standard mode this follows the head turn."
                          Style="{StaticResource Sub}" FontSize="12" MaxWidth="600" />
             </StackPanel>
           </CheckBox>

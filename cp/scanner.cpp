@@ -102,6 +102,7 @@ void Scanner::run() {
     prm.match = cfg_.match_threshold();
     prm.search_timeout_ms = cfg_.search_ms;
     prm.challenge_timeout_ms = cfg_.challenge_ms;
+    prm.passive_mode = cfg_.passive_mode;
     // the extra checks run only on some scans (randomly 2-3 a day, after 2 failures) - see extra_checks_due
     prm.action = cfg_.action && extras_;
     prm.flash_mode = extras_ ? (int)cfg_.flash : 0;

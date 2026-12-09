@@ -41,6 +41,7 @@ public partial class SecurityPage : UserControl
         CameraCard.Visibility = st.CameraChanged.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         CameraText.Text = $"Face unlock found \"{st.CameraChanged}\" instead of the camera your face was added with, and is paused until you confirm it. If you did not plug in or change a camera, do not confirm - check the PC.";
 
+        PassiveMode.IsChecked = st.PassiveMode;
         Action.IsChecked = st.Action;
         ExtraRandom.IsChecked = st.ExtraChecks == 1;
         ExtraAlways.IsChecked = st.ExtraChecks == 2;
@@ -133,6 +134,27 @@ public partial class SecurityPage : UserControl
     {
         SaveText.Text = text;
         SaveText.Foreground = (Brush)FindResource(brush);
+    }
+
+    async void OnPassiveMode(object sender, RoutedEventArgs e)
+    {
+        if (_loading || _st == null)
+        {
+            PassiveMode.IsChecked = _st?.PassiveMode ?? false;
+            return;
+        }
+        bool on = PassiveMode.IsChecked == true;
+        if (on && MessageBox.Show(
+                "Passive mode removes the head turn and its 3D depth check. Photos and video replays may be more likely to pass. " +
+                "Your extra checks still run according to your settings.\n\nTurn on passive mode?",
+                "Passive mode", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            PassiveMode.IsChecked = false;
+            return;
+        }
+        PassiveMode.IsEnabled = false;
+        try { await Apply([("PassiveMode", on ? "1" : "0")]); }
+        finally { PassiveMode.IsEnabled = true; }
     }
 
     async void OnIntruders(object sender, RoutedEventArgs e)

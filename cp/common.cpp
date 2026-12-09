@@ -37,6 +37,7 @@ Config Config::load() {
     c.max_fails = clamp(reg_dword(k, L"MaxFails", c.max_fails), 1, 5);
     c.strictness = clamp(reg_dword(k, L"Strictness", 0), 0, 2);
     c.sounds = reg_dword(k, L"Sounds", 1) != 0;
+    c.passive_mode = reg_dword(k, L"PassiveMode", 0) == 1;
     c.action = reg_dword(k, L"Action", 1) != 0;
     c.flash = clamp(reg_dword(k, L"FlashCheck", 1), 0, 2);
     c.pin_after_restart = reg_dword(k, L"PinAfterRestart", 1) != 0;

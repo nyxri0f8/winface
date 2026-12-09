@@ -215,6 +215,8 @@ const Status& Engine::step(const Image& frame, const std::vector<Face>& faces, d
         st_.hint = "Scanning...";
         st_.progress = 0.5f * std::min(1.0f, float(nhits) / p_.need);
         bool ready = nhits >= p_.need && (int)texs_.size() >= p_.need && tex_med >= p_.texture;
+        // Without a head turn, require the current frame to match as well as the rolling window.
+        if (p_.passive_mode) ready = ready && score >= p_.match && tx >= p_.texture;
         st_.waiting = ready && hold_;
         if (ready && hold_) {
             st_.hint = "Face found";   // hidden: wait for the curtain to lift before asking for anything
@@ -234,6 +236,10 @@ const Status& Engine::step(const Image& frame, const std::vector<Face>& faces, d
             lows_ = 0;
             flash_samples_.clear();
             st_.hint = "Hold still";
+        } else if (ready && p_.passive_mode) {
+            match_desc_ = fmt("passive match, texture %.2f", tex_med);
+            if (!p_.action) return unlock(match_desc_);
+            start_action(now);
         } else if (ready) {
             start_turn(f, w, now);
         }
@@ -265,18 +271,9 @@ const Status& Engine::step(const Image& frame, const std::vector<Face>& faces, d
         if (d * want <= -p_.wrong_way_deg) return fail("turned the wrong way");
         if (d * want >= p_.turn_deg) {
             if (st_.nonplanar < p_.nonplanar_min) return fail(fmt("turn looked flat (%.2f%%) - photo/screen?", st_.nonplanar * 100));
-            turn_desc_ = fmt("turn %+.0f deg, 3D %.1f%%, texture %.2f", d, st_.nonplanar * 100, tex_med);
-            if (!p_.action) return unlock(turn_desc_);
-            // second random action; baselines from the frames before it
-            st_.stage = kStageAction;
-            st_.direction = 0;
-            st_.action = random_below(2) ? kActionBlink : kActionMouth;
-            ear0_ = std::max(0.12f, median_of(ears_));
-            mar0_ = median_of(mars_);
-            closed_seen_ = false;
-            lows_ = 0;
-            t_stage_ = now;
-            st_.hint = st_.action == kActionBlink ? "Now blink slowly" : "Now open your mouth";
+            match_desc_ = fmt("turn %+.0f deg, 3D %.1f%%, texture %.2f", d, st_.nonplanar * 100, tex_med);
+            if (!p_.action) return unlock(match_desc_);
+            start_action(now);
         }
         return timeouts(now);
     }
@@ -287,10 +284,10 @@ const Status& Engine::step(const Image& frame, const std::vector<Face>& faces, d
         float e = eye_openness(f);
         if (e < ear0_ * p_.blink_drop) closed_seen_ = true;
         if (closed_seen_) st_.progress = 0.93f;
-        if (closed_seen_ && e > ear0_ * 0.8f) return unlock(turn_desc_ + fmt(", blink %.2f->closed", ear0_));
+        if (closed_seen_ && e > ear0_ * 0.8f) return unlock(match_desc_ + fmt(", blink %.2f->closed", ear0_));
     } else {
         float m = mouth_openness(f);
-        if (m > std::max(p_.mouth_open, mar0_ + 0.2f)) return unlock(turn_desc_ + fmt(", mouth %.2f->%.2f", mar0_, m));
+        if (m > std::max(p_.mouth_open, mar0_ + 0.2f)) return unlock(match_desc_ + fmt(", mouth %.2f->%.2f", mar0_, m));
     }
     return timeouts(now);
 }
@@ -306,6 +303,19 @@ void Engine::start_turn(const Face& f, int w, double now) {
     lows_ = 0;
     st_.nonplanar = 0;
     st_.hint = st_.direction < 0 ? "Turn your head slightly LEFT" : "Turn your head slightly RIGHT";
+}
+
+void Engine::start_action(double now) {
+    st_.state = State::Challenge;
+    st_.stage = kStageAction;
+    st_.direction = 0;
+    st_.action = random_below(2) ? kActionBlink : kActionMouth;
+    ear0_ = std::max(0.12f, median_of(ears_));
+    mar0_ = median_of(mars_);
+    closed_seen_ = false;
+    lows_ = 0;
+    t_stage_ = now;
+    st_.hint = st_.action == kActionBlink ? "Now blink slowly" : "Now open your mouth";
 }
 
 // Compare the skin colour before the flashes with the colour while each one was on screen. Frames reach us a
@@ -340,7 +350,19 @@ const Status& Engine::finish_flash(double now, const Face* f, int w) {
         st_.flash_report = fmt("flash: too few frames (%.0f/%.0f/%.0f)", nb, n1, n2);
     }
     if (p_.flash_mode == 2 && !ok) return fail("screen reflection did not match a real face - photo or screen?");
-    if (!f) { st_.state = State::Search; st_.stage = kStageSearch; st_.hint = "Looking for you..."; return st_; }
+    if (p_.passive_mode) {
+        // The frame ending the flash has not been matched. Collect fresh evidence before allowing a passive unlock.
+        hits_.clear();
+        texs_.clear();
+        ears_.clear();
+        mars_.clear();
+    }
+    if (p_.passive_mode || !f) {
+        st_.state = State::Search;
+        st_.stage = kStageSearch;
+        st_.hint = "Looking for you...";
+        return st_;
+    }
     start_turn(*f, w, now);
     return st_;
 }
