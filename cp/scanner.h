@@ -46,7 +46,7 @@ public:
 
 private:
     void run();
-    bool ensure_models(std::string& err);
+    bool ensure_models(std::string& err, bool need_texture);
 
     Done done_;
     Config cfg_;

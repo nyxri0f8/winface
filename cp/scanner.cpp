@@ -24,15 +24,16 @@ std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end(
 Scanner::Scanner(Done on_done, const Config& cfg) : done_(std::move(on_done)), cfg_(cfg) {}
 Scanner::~Scanner() { stop(); }
 
-bool Scanner::ensure_models(std::string& err) {
-    if (rec_) return true;
+bool Scanner::ensure_models(std::string& err, bool need_texture) {
     try {
         std::wstring md = module_dir() + L"\\models";
-        Ort::InitApi();  // ORT_API_MANUAL_INIT: first touch of onnxruntime.dll happens here, never in DllMain
-        env_ = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR, "winface");
-        mesh_ = std::make_unique<fg::FaceMesh>(*env_, md);
-        tex_ = std::make_unique<fg::Texture>(*env_, md);
-        rec_ = std::make_unique<fg::Recognizer>(*env_, md);
+        if (!env_) {
+            Ort::InitApi();  // ORT_API_MANUAL_INIT: first touch of onnxruntime.dll happens here, never in DllMain
+            env_ = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR, "winface");
+        }
+        if (!mesh_) mesh_ = std::make_unique<fg::FaceMesh>(*env_, md);
+        if (!rec_) rec_ = std::make_unique<fg::Recognizer>(*env_, md);
+        if (need_texture && !tex_) tex_ = std::make_unique<fg::Texture>(*env_, md);
         return true;
     } catch (const std::exception& e) {
         err = e.what();
@@ -69,10 +70,12 @@ void Scanner::run() {
     fg::Camera cam(cfg_.camera);  // virtual / non-USB cameras are always refused by fg::Camera
     auto cam_ok = std::async(std::launch::async, [&] { return cam.open(); });
     std::string err;
-    bool models_ok = ensure_models(err);
+    bool models_ok = ensure_models(err, false);
     fg::Profiles profiles;
     bool prof_ok = fg::load_profiles(data_dir() + L"\\profiles.bin", profiles);
     bool camera_ok = cam_ok.get();
+    if (models_ok && prof_ok && camera_ok && !cam.info().infrared)
+        models_ok = ensure_models(err, true);
     if (!models_ok || !prof_ok || !camera_ok) {
         std::string why = !models_ok ? "models: " + err : !prof_ok ? "no enrolled faces" : "camera: " + cam.error();
         log_event(L"scan aborted: %hs", why.c_str());
@@ -102,10 +105,12 @@ void Scanner::run() {
     prm.match = cfg_.match_threshold();
     prm.search_timeout_ms = cfg_.search_ms;
     prm.challenge_timeout_ms = cfg_.challenge_ms;
+    prm.infrared = cam.info().infrared;
+    prm.ir_fast_unlock = cfg_.ir_fast_unlock;
     // the extra checks run only on some scans (randomly 2-3 a day, after 2 failures) - see extra_checks_due
-    prm.action = cfg_.action && extras_;
-    prm.flash_mode = extras_ ? (int)cfg_.flash : 0;
-    fg::Engine eng(*rec_, *tex_, profiles, prm);
+    prm.action = !prm.infrared && cfg_.action && extras_;
+    prm.flash_mode = (!prm.infrared && extras_) ? (int)cfg_.flash : 0;
+    fg::Engine eng(*rec_, tex_.get(), profiles, prm);
     eng.reset(now_ms());
     mesh_->reset();
     fg::Image frame;

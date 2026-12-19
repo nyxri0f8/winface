@@ -51,6 +51,7 @@ struct Config {
     DWORD extra_checks = 1;
     std::wstring camera_instance;  // the exact camera device that was enrolled ("CameraInstance")
     bool events_task = false;      // the sign-in events task is installed ("EventsTask"); needed by the PIN rules
+    bool ir_fast_unlock = true;    // IR mode: unlock on match without head turn ("IRFastUnlock")
     float match_threshold() const { return strictness == 1 ? 0.48f : strictness == 2 ? 0.38f : 0.42f; }
     static Config load();
 };

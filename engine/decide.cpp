@@ -54,6 +54,17 @@ std::string fmt(const char* f, double a, double b = 0, double c = 0) {
     return buf;
 }
 
+double mean_luma(const Image& bgr) {
+    if (bgr.w <= 0 || bgr.h <= 0 || bgr.ch < 1) return 0;
+    double sum = 0;
+    long n = 0;
+    for (int y = 0; y < bgr.h; y += 8) {
+        const uint8_t* row = bgr.row(y);
+        for (int x = 0; x < bgr.w; x += 8) { sum += row[x * bgr.ch]; ++n; }
+    }
+    return n ? sum / n : 0;
+}
+
 }  // namespace
 
 const std::vector<int>& parallax_idx() {
@@ -121,7 +132,7 @@ int flash_colour_at(double t0, const int colours[2], double now) {
     return -1;
 }
 
-Engine::Engine(Recognizer& rec, Texture& tex, std::map<std::string, std::vector<Embedding>> profiles, Params p)
+Engine::Engine(Recognizer& rec, Texture* tex, std::map<std::string, std::vector<Embedding>> profiles, Params p)
     : rec_(rec), tex_(tex), profiles_(std::move(profiles)), p_(p) {}
 
 void Engine::reset(double now) {
@@ -132,6 +143,7 @@ void Engine::reset(double now) {
     n_face_ = n_in_ = n_far_ = n_close_ = n_side_ = 0;
     best_score_ = -1;
     tex_at_best_ = 0;
+    ir_peak_luma_ = 0;
     t_stage_ = now;
     flash_done_ = false;
     flash_samples_.clear();
@@ -175,14 +187,27 @@ const Status& Engine::step(const Image& frame, const std::vector<Face>& faces, d
         return finish_flash(now, faces.empty() ? nullptr : &faces[0], faces.empty() ? 0 : faces[0].width());
     auto push_hit = [&](bool h) { hits_.push_back(h); if ((int)hits_.size() > p_.window) hits_.pop_front(); };
     if (st_.state == State::Unlock || st_.state == State::Fail) return st_;
+    if (p_.infrared) {
+        double luma = mean_luma(frame);
+        ir_peak_luma_ = std::max(ir_peak_luma_ * 0.98, luma);
+        if (luma < 1.5 || luma > 245.0) {
+            if (n_face_ == 0) st_.hint = "Adjusting IR exposure...";
+            return timeouts(now);
+        }
+        // Skip unlit frames on 15 Hz strobing IR LEDs so dark ambient frames don't pollute hits_
+        if (ir_peak_luma_ > 4.0 && luma < ir_peak_luma_ * 0.65) return timeouts(now);
+    }
     if (faces.empty()) { st_.hint = "Looking for you..."; push_hit(false); return timeouts(now); }
     const Face& f = faces[0];
     int w = f.width();
     ++n_face_;
     if (faces.size() > 1 && faces[1].width() > 0.6 * w) { st_.hint = "More than one person in view"; push_hit(false); return timeouts(now); }
-    if (w < p_.width_min || w > p_.width_max) {
-        st_.hint = w < p_.width_min ? "Move closer" : "Move back a little";
-        ++(w < p_.width_min ? n_far_ : n_close_);
+    double scale = frame.w > 0 ? double(frame.w) / 1280.0 : 1.0;
+    int wmin = std::max(40, int(std::lround(p_.width_min * scale)));
+    int wmax = std::max(wmin + 20, int(std::lround(p_.width_max * scale)));
+    if (w < wmin || w > wmax) {
+        st_.hint = w < wmin ? "Move closer" : "Move back a little";
+        ++(w < wmin ? n_far_ : n_close_);
         push_hit(false);
         return timeouts(now);
     }
@@ -195,7 +220,7 @@ const Status& Engine::step(const Image& frame, const std::vector<Face>& faces, d
         float s = match_score(t, v);
         if (s > score) { score = s; best = name; }
     }
-    float tx = tex_.real_prob(frame, f);
+    float tx = (p_.infrared || !tex_) ? 1.0f : tex_->real_prob(frame, f);
     texs_.push_back(tx);
     if ((int)texs_.size() > p_.window) texs_.pop_front();
     push_hit(score >= p_.match);
@@ -214,14 +239,17 @@ const Status& Engine::step(const Image& frame, const std::vector<Face>& faces, d
     if (st_.state == State::Search) {
         st_.hint = "Scanning...";
         st_.progress = 0.5f * std::min(1.0f, float(nhits) / p_.need);
-        bool ready = nhits >= p_.need && (int)texs_.size() >= p_.need && tex_med >= p_.texture;
+        bool tex_ok = p_.infrared || !tex_ || ((int)texs_.size() >= p_.need && tex_med >= p_.texture);
+        bool ready = nhits >= p_.need && tex_ok;
         st_.waiting = ready && hold_;
         if (ready && hold_) {
             st_.hint = "Face found";   // hidden: wait for the curtain to lift before asking for anything
         } else if (ready && std::fabs(f.yaw) > p_.frontal_deg) {
             st_.hint = "Look straight at the screen";
             ++n_side_;
-        } else if (ready && p_.flash_mode > 0 && !flash_done_) {
+        } else if (ready && p_.infrared && p_.ir_fast_unlock) {
+            return unlock("IR face match");
+        } else if (ready && !p_.infrared && p_.flash_mode > 0 && !flash_done_) {
             // two different random colours (red / green / blue), unpredictable to a replay or a live deepfake
             static const int kColours[3] = {0xFF0000, 0x00FF00, 0x0000FF};
             int a = random_below(3), b = (a + 1 + random_below(2)) % 3;
@@ -247,7 +275,7 @@ const Status& Engine::step(const Image& frame, const std::vector<Face>& faces, d
         if (++lows_ > lows_allowed) return fail(fmt("identity lost during challenge (%.2f)", score));
         return timeouts(now);   // forgiven once (motion blur) - but never the frame that completes a challenge
     }
-    if (tx < 0.3f && tex_med < p_.texture) return fail(fmt("texture looks fake (%.2f)", tex_med));
+    if (!p_.infrared && tex_ && tx < 0.3f && tex_med < p_.texture) return fail(fmt("texture looks fake (%.2f)", tex_med));
 
     if (st_.stage == kStageFlash) {
         st_.progress = 0.5f + 0.1f * float(std::min(1.0, (now - st_.flash_t0) / kFlashEnd));

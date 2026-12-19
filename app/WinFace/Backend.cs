@@ -99,6 +99,7 @@ public record Status(string Mode, bool Linked, bool Password, string Camera, int
     public int Intruders { get; init; }
     public string Locked { get; init; } = "";         // why face unlock waits for the PIN right now ("" = it doesn't)
     public string CameraChanged { get; init; } = "";
+    public bool IrFastUnlock { get; init; } = true;
 
     public static Status From(JsonElement e)
     {
@@ -120,6 +121,7 @@ public record Status(string Mode, bool Linked, bool Password, string Camera, int
             Intruders = (int)e.Num("intruders"),
             Locked = e.Str("locked"),
             CameraChanged = e.Str("camera_changed"),
+            IrFastUnlock = !e.TryGetProperty("ir_fast_unlock", out _) || e.Bool("ir_fast_unlock"),
         };
     }
 

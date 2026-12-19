@@ -37,6 +37,13 @@
           <TextBlock Text="Liveness checks" Style="{StaticResource H2}" />
           <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,14"
                      Text="Always on: texture check (MiniFASNet) and a random head turn with a 3D test. The checks below make a replayed video or a deepfake much harder." />
+          <CheckBox x:Name="IrFastUnlock" Style="{StaticResource Switch}" Margin="0,0,0,16" Click="OnSave">
+            <StackPanel>
+              <TextBlock Text="Fast IR unlock (Windows Hello style)" Style="{StaticResource Body}" />
+              <TextBlock Text="When using an infrared camera, unlock immediately once your face matches - skipping the head-turn check. Turn off to require the 3D head-turn parallax check with IR."
+                         Style="{StaticResource Sub}" FontSize="12" MaxWidth="600" />
+            </StackPanel>
+          </CheckBox>
           <TextBlock Text="How often" Style="{StaticResource Body}" Margin="0,0,0,6" />
           <Border Style="{StaticResource SegBar}">
             <StackPanel Orientation="Horizontal">

@@ -41,6 +41,7 @@ public partial class SecurityPage : UserControl
         CameraCard.Visibility = st.CameraChanged.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         CameraText.Text = $"Face unlock found \"{st.CameraChanged}\" instead of the camera your face was added with, and is paused until you confirm it. If you did not plug in or change a camera, do not confirm - check the PC.";
 
+        IrFastUnlock.IsChecked = st.IrFastUnlock;
         Action.IsChecked = st.Action;
         ExtraRandom.IsChecked = st.ExtraChecks == 1;
         ExtraAlways.IsChecked = st.ExtraChecks == 2;
@@ -109,6 +110,7 @@ public partial class SecurityPage : UserControl
         int flash = FlashEnforce.IsChecked == true ? 2 : FlashMeasure.IsChecked == true ? 1 : 0;
         int hours = Hours.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true)?.Tag as int? ?? _st.PinAfterHours;
         var changes = new List<(string, string)>();
+        if ((IrFastUnlock.IsChecked == true) != _st.IrFastUnlock) changes.Add(("IRFastUnlock", IrFastUnlock.IsChecked == true ? "1" : "0"));
         if ((Action.IsChecked == true) != _st.Action) changes.Add(("Action", Action.IsChecked == true ? "1" : "0"));
         int extra = ExtraAlways.IsChecked == true ? 2 : ExtraNever.IsChecked == true ? 0 : 1;
         if (extra != _st.ExtraChecks) changes.Add(("ExtraChecks", extra.ToString()));
