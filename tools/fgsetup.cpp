@@ -211,39 +211,60 @@ static int enroll(const std::string& name) {
 
     struct Pose { const char* say; float y0, y1, p0, p1; };
     const Pose poses[] = {{"Look straight at the camera", -8, 8, -8, 8}, {"Slowly turn your head LEFT", -35, -12, -15, 15},
-                          {"Slowly turn your head RIGHT", 12, 35, -15, 15}, {"Tilt your head UP a little", -15, 15, 10, 30},
-                          {"Tilt your head DOWN a little", -15, 15, -30, -10}};
+                          {"Slowly turn your head RIGHT", 12, 35, -15, 15}, {"Tilt your head UP a little", -15, 15, -30, -10},
+                          {"Tilt your head DOWN a little", -15, 15, 10, 30}};
     const int per_pose = 15, n_poses = 5;
     std::vector<Embedding> embs;
     Image frame;
     uint64_t seq = 0;
-    double ts = 0, t_last = 0;
+    double ts = 0, t_last = 0, ir_peak = 0;
+    auto mean_luma = [](const Image& img) {
+        double sum = 0; long n = 0;
+        for (int y = 0; y < img.h; y += 8) {
+            const uint8_t* r = img.row(y);
+            for (int x = 0; x < img.w; x += 8) { sum += r[x * img.ch]; ++n; }
+        }
+        return n ? sum / n : 0.0;
+    };
     for (int pi = 0; pi < n_poses; ++pi) {
         const Pose& ps = poses[pi];
         int got = 0;
         if (!g_json) printf("\n  >> %s\n", ps.say);
         while (got < per_pose) {
             if (!cam.next(frame, seq, ts, 1000)) return fail("camera stopped", 2);
+            if (cam.info().infrared) {
+                double luma = mean_luma(frame);
+                ir_peak = std::max(ir_peak * 0.98, luma);
+                if (luma < 1.5 || luma > 245.0 || (ir_peak > 4.0 && luma < ir_peak * 0.65)) continue;
+            }
             auto f = e.mesh.process(frame);
-            const char* msg = "No face - sit in front of the camera";
-            if (f) {
+            std::string msg;
+            if (!f) {
+                msg = "• No face - sit in front of the camera";
+            } else {
+                double scale = frame.w > 0 ? double(frame.w) / 1280.0 : 1.0;
+                int wmin = std::max(40, int(std::lround(170.0 * scale)));
+                int wmax = std::max(wmin + 20, int(std::lround(330.0 * scale)));
                 int w = f->width();
-                if (w < 170) msg = "Move closer";
-                else if (w > 330) msg = "Move back a little";
-                else if (f->yaw < ps.y0 || f->yaw > ps.y1 || f->pitch < ps.p0 || f->pitch > ps.p1) msg = ps.say;
-                else if (sharpness(Recognizer::align112(frame, *f)) < 60) msg = "Hold still";
-                else { embs.push_back(e.rec.embed(frame, *f)); ++got; msg = "Capturing"; }
+                auto add_err = [&](const char* s) { if (!msg.empty()) msg += "\n"; msg += "• "; msg += s; };
+                if (w < wmin) add_err("Move closer");
+                else if (w > wmax) add_err("Move back a little");
+                if (f->yaw < ps.y0 || f->yaw > ps.y1 || f->pitch < ps.p0 || f->pitch > ps.p1) add_err(ps.say);
+                if (sharpness(Recognizer::align112(frame, *f)) < 60) add_err("Hold still");
+                if (msg.empty()) { embs.push_back(e.rec.embed(frame, *f)); ++got; msg = "Capturing..."; }
             }
             if (now_ms() - t_last > 60) {
                 t_last = now_ms();
                 if (g_json) {
-                    char b[256];
+                    char b[512];
                     snprintf(b, sizeof b, "{\"t\":\"frame\",\"pose\":%d,\"poses\":%d,\"got\":%d,\"per\":%d,\"say\":%s,\"msg\":%s,\"yaw\":%.1f,\"pitch\":%.1f,\"mesh\":",
-                             pi, n_poses, got, per_pose, jstr(std::string(ps.say)).c_str(), jstr(std::string(msg)).c_str(),
+                             pi, n_poses, got, per_pose, jstr(std::string(ps.say)).c_str(), jstr(msg).c_str(),
                              f ? f->yaw : 0.f, f ? f->pitch : 0.f);
                     emit(std::string(b) + (f ? mesh_json(*f) : "[]") + "}");
                 } else {
-                    printf("\r     %2d/%d  %-40s", got, per_pose, msg);
+                    std::string one = msg;
+                    for (char& ch : one) if (ch == '\n') ch = ' ';
+                    printf("\r     %2d/%d  %-60s", got, per_pose, one.c_str());
                 }
             }
         }
@@ -698,7 +719,7 @@ static int set_setting(const std::wstring& name, const std::wstring& val) {
         fgcp::LockState::set_string(L"CameraChanged", L"");
     } else if (name == L"SearchMs" || name == L"ChallengeMs" || name == L"MaxFails" || name == L"Strictness" || name == L"Sounds" ||
                name == L"Action" || name == L"FlashCheck" || name == L"PinAfterRestart" || name == L"PinAfterHours" ||
-               name == L"ExtraChecks") {
+               name == L"ExtraChecks" || name == L"IRFastUnlock") {
         set_reg(name.c_str(), (DWORD)_wtoi(val.c_str()));   // the lock screen clamps every value to a safe range
     } else if (name == L"IntruderPhotos") {
         bool on = _wtoi(val.c_str()) == 1;
@@ -727,12 +748,12 @@ static int status() {
         snprintf(b, sizeof b, "{\"t\":\"status\",\"mode\":\"%s\",\"linked\":%s,\"password\":%s,\"camera\":%s,\"search_ms\":%lu,"
                  "\"challenge_ms\":%lu,\"max_fails\":%lu,\"strictness\":%lu,\"sounds\":%s,\"action\":%s,\"flash\":%lu,"
                  "\"pin_after_restart\":%s,\"pin_after_hours\":%lu,\"intruder_photos\":%s,\"events_task\":%s,\"camera_pinned\":%s,"
-                 "\"fails\":%lu,\"intruders\":%zu,\"extra_checks\":%lu,",
+                 "\"fails\":%lu,\"intruders\":%zu,\"extra_checks\":%lu,\"ir_fast_unlock\":%s,",
                  m, c.user_sid.empty() ? "false" : "true", pw ? "true" : "false", jstr(c.camera).c_str(), c.search_ms,
                  c.challenge_ms, c.max_fails, c.strictness, c.sounds ? "true" : "false", c.action ? "true" : "false", c.flash,
                  c.pin_after_restart ? "true" : "false", c.pin_after_hours, c.intruder_photos ? "true" : "false",
                  c.events_task ? "true" : "false", c.camera_instance.empty() ? "false" : "true", ls.fails, fgcp::intruder_list().size(),
-                 c.extra_checks);
+                 c.extra_checks, c.ir_fast_unlock ? "true" : "false");
         emit(std::string(b) + "\"locked\":" + jstr(lock) + ",\"camera_changed\":" + jstr(ls.camera_changed) + ",\"faces\":" + faces + "]}");
     } else {
         printf("mode: %s  faces: %zu/%zu  password: %s  camera: %ls\n", m, p.size(), kMaxProfiles, pw ? "saved" : "none", c.camera.c_str());
@@ -746,8 +767,11 @@ static int cameras() {
     std::string a = "[";
     for (auto& c : list_cameras()) {
         a += (a.size() > 1 ? "," : "") + std::string("{\"name\":") + jstr(c.name) + ",\"id\":" + jstr(c.symlink) +
-             ",\"usable\":" + (c.hardware && !c.infrared ? "true" : "false") + ",\"infrared\":" + (c.infrared ? "true" : "false") + "}";
-        if (!g_json) printf("%s %ls\n   %ls\n", c.hardware ? "[usable] " : "[virtual]", c.name.c_str(), c.symlink.c_str());
+             ",\"usable\":" + (c.hardware ? "true" : "false") + ",\"infrared\":" + (c.infrared ? "true" : "false") + "}";
+        if (!g_json) {
+            const char* tag = !c.hardware ? "[virtual]" : c.infrared ? "[IR]     " : "[usable] ";
+            printf("%s %ls\n   %ls\n", tag, c.name.c_str(), c.symlink.c_str());
+        }
     }
     if (g_json) emit("{\"t\":\"cameras\",\"list\":" + a + "]}");
     return 0;
@@ -768,9 +792,11 @@ static int test() {
     prm.match = cfg.match_threshold();
     prm.search_timeout_ms = cfg.search_ms;
     prm.challenge_timeout_ms = cfg.challenge_ms;
-    prm.action = cfg.action;
-    prm.flash_mode = (int)cfg.flash;
-    Engine eng(e.rec, e.tex, profiles, prm);
+    prm.infrared = cam.info().infrared;
+    prm.ir_fast_unlock = cfg.ir_fast_unlock;
+    prm.action = !prm.infrared && cfg.action;
+    prm.flash_mode = prm.infrared ? 0 : (int)cfg.flash;
+    Engine eng(e.rec, prm.infrared ? nullptr : &e.tex, profiles, prm);
     eng.reset(now_ms());
     Image frame;
     uint64_t seq = 0;

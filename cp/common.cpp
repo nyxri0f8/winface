@@ -44,6 +44,7 @@ Config Config::load() {
     c.intruder_photos = reg_dword(k, L"IntruderPhotos", 0) == 1;
     c.extra_checks = clamp(reg_dword(k, L"ExtraChecks", 1), 0, 2);
     c.events_task = reg_dword(k, L"EventsTask", 0) == 1;
+    c.ir_fast_unlock = reg_dword(k, L"IRFastUnlock", 1) != 0;
     wchar_t inst[260] = {};
     sz = sizeof inst - sizeof(wchar_t);
     if (RegQueryValueExW(k, L"CameraInstance", nullptr, &type, (BYTE*)inst, &sz) == ERROR_SUCCESS && type == REG_SZ) c.camera_instance = inst;

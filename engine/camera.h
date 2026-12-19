@@ -19,6 +19,7 @@ struct CameraInfo {
     std::wstring name;
     std::string format;     // e.g. "1280x720 @30 fps" or "1920x1080 @30 fps (scaled)"
     std::wstring symlink;   // e.g. \\?\usb#vid_0408&pid_5496&mi_00#...
+    bool infrared = false;
 };
 
 // all video capture devices; `hardware` = a real camera on a hardware bus (virtual cameras are never usable),
@@ -47,12 +48,14 @@ public:
     const std::string& error() const { return err_; }
 
 private:
+    enum class PixelFmt { RGB32, L8, L16 };
     void loop();
 
     std::wstring allowed_;
     CameraInfo info_;
     IMFMediaSource* source_ = nullptr;
     IMFSourceReader* reader_ = nullptr;
+    PixelFmt fmt_ = PixelFmt::RGB32;
     int w_ = 0, h_ = 0;
     long stride_ = 0;
     double open_ms_ = 0;

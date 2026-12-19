@@ -51,7 +51,7 @@
         <local:MeshView x:Name="Mesh" MinHeight="260" />
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="24,0,0,0">
           <TextBlock x:Name="Say" Text="Starting camera..." Style="{StaticResource H2}" FontSize="22" TextWrapping="Wrap" />
-          <TextBlock x:Name="Msg" Text="" Style="{StaticResource Sub}" FontSize="14" Margin="0,8,0,20" />
+          <TextBlock x:Name="Msg" Text="" Style="{StaticResource Sub}" FontSize="14" Margin="0,8,0,20" TextWrapping="Wrap" />
           <StackPanel x:Name="PoseList" />
         </StackPanel>
       </Grid>

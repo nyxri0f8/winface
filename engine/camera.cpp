@@ -22,6 +22,8 @@
 namespace fg {
 namespace {
 
+const GUID kSensorCameraCategory = {0x24e552d7, 0x6523, 0x47f7, {0xa6, 0x47, 0xd3, 0x46, 0x5b, 0xf1, 0xf5, 0xca}};
+
 template <class T> void release(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
 double now_ms() {
@@ -92,27 +94,57 @@ std::wstring camera_instance(const std::wstring& symlink) {
 
 namespace {
 
-}  // namespace
+struct RawDevice {
+    std::wstring name, link, inst;
+    bool hw = false, ir = false;
+    IMFActivate* act = nullptr;   // owned when keep_act == true
+};
 
-std::vector<CameraEntry> list_cameras() {
-    std::vector<CameraEntry> out;
-    HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) {
+// Enumerates KSCATEGORY_SENSOR_CAMERA first (so Windows Hello IR sensors that are invisible to default VIDCAP
+// enumeration are discovered and flagged as infrared), then default VIDCAP, deduplicating by camera_instance.
+std::vector<RawDevice> enum_devices(bool keep_act) {
+    std::vector<RawDevice> out;
+    auto scan_cat = [&](const GUID* cat, bool force_ir) {
         IMFAttributes* attr = nullptr;
-        MFCreateAttributes(&attr, 1);
+        MFCreateAttributes(&attr, 2);
         attr->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+        if (cat) attr->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_CATEGORY, *cat);
         IMFActivate** devs = nullptr;
         UINT32 n = 0;
         if (SUCCEEDED(MFEnumDeviceSources(attr, &devs, &n))) {
             for (UINT32 i = 0; i < n; ++i) {
                 std::wstring link = lower(get_string(devs[i], MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK));
                 std::wstring name = get_string(devs[i], MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME);
-                out.push_back({name, link, is_hardware_camera(link) && !is_capture_device(name), is_infrared_camera(name)});
+                std::wstring inst = camera_instance(link);
+                bool hw = is_hardware_camera(link) && !is_capture_device(name);
+                bool ir = force_ir || is_infrared_camera(name);
+                bool dup = false;
+                for (auto& existing : out) {
+                    if (existing.inst == inst) { existing.ir = existing.ir || ir; dup = true; break; }
+                }
+                if (!dup) {
+                    if (keep_act) devs[i]->AddRef();
+                    out.push_back({name, link, inst, hw, ir, keep_act ? devs[i] : nullptr});
+                }
                 devs[i]->Release();
             }
             CoTaskMemFree(devs);
         }
         release(attr);
+    };
+    scan_cat(&kSensorCameraCategory, true);
+    scan_cat(nullptr, false);
+    return out;
+}
+
+}  // namespace
+
+std::vector<CameraEntry> list_cameras() {
+    std::vector<CameraEntry> out;
+    HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) {
+        for (auto& d : enum_devices(false))
+            out.push_back({d.name, d.link, d.hw, d.ir});
         MFShutdown();
     }
     if (SUCCEEDED(co)) CoUninitialize();
@@ -130,52 +162,41 @@ bool Camera::open(int width, int height, int fps) {
     if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) { err_ = "MFStartup failed"; return false; }
     mf_started_ = true;
 
-    // 1. candidate cameras: the one chosen in Settings, or (automatic) every real colour camera, in order
-    IMFAttributes* attr = nullptr;
-    MFCreateAttributes(&attr, 1);
-    attr->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
-    IMFActivate** devs = nullptr;
-    UINT32 count = 0;
-    HRESULT hr = MFEnumDeviceSources(attr, &devs, &count);
-    release(attr);
-    if (FAILED(hr)) { err_ = "MFEnumDeviceSources failed"; return false; }
-    std::vector<IMFActivate*> cands;
-    int n_hw = 0, n_ir = 0;
-    for (UINT32 i = 0; i < count; ++i) {
-        std::wstring link = lower(get_string(devs[i], MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK));
-        std::wstring name = get_string(devs[i], MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME);
-        bool hw = is_hardware_camera(link) && !is_capture_device(name), ir = is_infrared_camera(name);
-        n_hw += hw;
-        n_ir += hw && ir;
-        bool ok = allowed_.empty() ? hw && !ir : hw && link.find(allowed_) != std::wstring::npos;
-        if (ok) { devs[i]->AddRef(); cands.push_back(devs[i]); }
-        devs[i]->Release();
+    // 1. candidate cameras: the one chosen in Settings, or (automatic) hardware IR sensors first, then colour cameras
+    auto all = enum_devices(true);
+    struct Cand { IMFActivate* dev; bool ir; };
+    std::vector<Cand> cands;
+    int n_hw = 0;
+    for (auto& d : all) {
+        n_hw += d.hw;
+        bool ok = allowed_.empty() ? d.hw : (d.hw && d.link.find(allowed_) != std::wstring::npos);
+        if (ok) { cands.push_back({d.act, d.ir}); }
+        else if (d.act) { d.act->Release(); }
     }
-    CoTaskMemFree(devs);
     if (cands.empty()) {
         err_ = !allowed_.empty() ? "the camera chosen in WinFace Settings is not connected - pick another one there"
-             : n_hw == 0     ? "no camera found (virtual cameras cannot be used)"
-             : n_ir == n_hw  ? "only an infrared camera was found - face unlock needs a normal colour camera"
-                             : "no usable camera found";
+             : n_hw == 0         ? "no camera found (virtual cameras cannot be used)"
+                                 : "no usable camera found";
         return false;
     }
 
-    // 2. open the first candidate that delivers a usable colour format
+    // 2. open the first candidate that delivers a usable IR or colour format
     const DWORD stream = (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM;
-    auto try_device = [&](IMFActivate* dev) -> bool {
+    auto try_device = [&](IMFActivate* dev, bool is_ir) -> bool {
         if (FAILED(dev->ActivateObject(IID_PPV_ARGS(&source_)))) { err_ = "camera busy or blocked (privacy settings?)"; return false; }
-        // advanced processing: MJPG/YUY2/NV12 decode + colour conversion + resizing to width x height
+        // advanced processing: MJPG/YUY2/NV12 decode + colour conversion + resizing to width x height (bypassed for L8/L16)
+        IMFAttributes* attr = nullptr;
         MFCreateAttributes(&attr, 2);
         attr->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE);
         attr->SetUINT32(MF_READWRITE_DISABLE_CONVERTERS, FALSE);
-        hr = MFCreateSourceReaderFromMediaSource(source_, attr, &reader_);
+        HRESULT hr = MFCreateSourceReaderFromMediaSource(source_, attr, &reader_);
         release(attr);
         if (FAILED(hr)) { err_ = "MFCreateSourceReaderFromMediaSource failed"; return false; }
 
-        // device format: exactly width x height (MJPG first - the fast USB path), else the best other colour
-        // format at >= 640 px wide, preferring the same (16:9) shape, which is then scaled
+        // device format: IR L8/L16 (>= 320px wide) or colour MJPG/YUY2/NV12/RGB (>= 640px wide)
         IMFMediaType* best = nullptr;
         int best_rank = -1;
+        PixelFmt best_fmt = PixelFmt::RGB32;
         std::string best_desc;
         for (DWORD i = 0;; ++i) {
             IMFMediaType* t = nullptr;
@@ -186,51 +207,64 @@ bool Camera::open(int width, int height, int fps) {
             MFGetAttributeSize(t, MF_MT_FRAME_SIZE, &w, &h);
             MFGetAttributeRatio(t, MF_MT_FRAME_RATE, &num, &den);
             double f = den ? double(num) / den : 0;
+            bool gray = sub == MFVideoFormat_L8 || sub == MFVideoFormat_L16;
             bool colour = sub == MFVideoFormat_MJPG || sub == MFVideoFormat_YUY2 || sub == MFVideoFormat_NV12 ||
                           sub == MFVideoFormat_RGB24 || sub == MFVideoFormat_RGB32 || sub == MFVideoFormat_I420;
             bool same_shape = std::abs(int(w) * height - int(h) * width) <= int(h) * 16 / 100;   // within ~1 %
             int rank = -1;
-            if (colour && (int)w == width && (int)h == height && f >= fps - 0.5) rank = sub == MFVideoFormat_MJPG ? 1000 : 900;
-            else if (colour && w >= 640 && f >= 14.5)
+            if (gray && w >= 320 && f >= 14.5) {
+                rank = (sub == MFVideoFormat_L8 ? 800 : 700) + (same_shape ? 100 : 0) + std::min<int>(w, 1280) / 20 + (f >= 29.5 ? 10 : 0);
+            } else if (colour && (int)w == width && (int)h == height && f >= fps - 0.5) {
+                rank = sub == MFVideoFormat_MJPG ? 1000 : 900;
+            } else if (colour && w >= 640 && f >= 14.5) {
                 rank = (same_shape ? 500 : 100) + std::min<int>(w, 1920) / 20 + (f >= 29.5 ? 10 : 0);
+            }
             if (rank > best_rank) {
                 release(best);
                 best = t;
                 best_rank = rank;
+                best_fmt = (sub == MFVideoFormat_L8) ? PixelFmt::L8 : (sub == MFVideoFormat_L16) ? PixelFmt::L16 : PixelFmt::RGB32;
                 char d[80];
-                snprintf(d, sizeof d, "%ux%u @%.0f fps%s", w, h, f, rank >= 900 ? "" : same_shape ? " (scaled)" : " (scaled, reshaped)");
+                const char* tag = best_fmt == PixelFmt::L8 ? " (IR L8)"
+                                : best_fmt == PixelFmt::L16 ? " (IR L16)"
+                                : rank >= 900 ? "" : same_shape ? " (scaled)" : " (scaled, reshaped)";
+                snprintf(d, sizeof d, "%ux%u @%.0f fps%s", w, h, f, tag);
                 best_desc = d;
             } else {
                 t->Release();
             }
         }
-        if (!best) { err_ = "the camera offers no usable colour video format"; return false; }
+        if (!best) { err_ = "the camera offers no usable IR or colour video format"; return false; }
         hr = reader_->SetCurrentMediaType(stream, nullptr, best);
         release(best);
         if (FAILED(hr)) { err_ = "set device format failed"; return false; }
-        IMFMediaType* out = nullptr;
-        MFCreateMediaType(&out);
-        out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-        out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-        MFSetAttributeSize(out, MF_MT_FRAME_SIZE, width, height);
-        hr = reader_->SetCurrentMediaType(stream, nullptr, out);
-        release(out);
-        if (FAILED(hr)) { err_ = "set RGB32 output failed"; return false; }
+        fmt_ = best_fmt;
+        if (fmt_ == PixelFmt::RGB32) {
+            IMFMediaType* out = nullptr;
+            MFCreateMediaType(&out);
+            out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+            out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+            MFSetAttributeSize(out, MF_MT_FRAME_SIZE, width, height);
+            hr = reader_->SetCurrentMediaType(stream, nullptr, out);
+            release(out);
+            if (FAILED(hr)) { err_ = "set RGB32 output failed"; return false; }
+        }
         info_.name = get_string(dev, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME);
         info_.symlink = lower(get_string(dev, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK));
         info_.format = best_desc;
+        info_.infrared = is_ir || (fmt_ != PixelFmt::RGB32);
         return true;
     };
     bool opened = false;
-    for (IMFActivate* dev : cands) {
+    for (auto& c : cands) {
         if (!opened) {
-            opened = try_device(dev);
+            opened = try_device(c.dev, c.ir);
             if (!opened) {   // give the next camera a clean start
                 release(reader_);
                 if (source_) { source_->Shutdown(); release(source_); }
             }
         }
-        dev->Release();
+        c.dev->Release();
     }
     if (!opened) return false;
 
@@ -239,7 +273,8 @@ bool Camera::open(int width, int height, int fps) {
     UINT32 w = 0, h = 0;
     MFGetAttributeSize(cur, MF_MT_FRAME_SIZE, &w, &h);
     UINT32 st = 0;
-    stride_ = SUCCEEDED(cur->GetUINT32(MF_MT_DEFAULT_STRIDE, &st)) ? (LONG)st : (LONG)w * 4;
+    LONG bpp = fmt_ == PixelFmt::L8 ? 1 : fmt_ == PixelFmt::L16 ? 2 : 4;
+    stride_ = SUCCEEDED(cur->GetUINT32(MF_MT_DEFAULT_STRIDE, &st)) ? (LONG)st : (LONG)w * bpp;
     release(cur);
     w_ = (int)w;
     h_ = (int)h;
@@ -284,9 +319,22 @@ void Camera::loop() {
                 for (int y = 0; y < h_; ++y) {
                     const BYTE* src = p + (ptrdiff_t)y * pitch;
                     uint8_t* dst = img.row(y);
-                    for (int x = 0; x < w_; ++x) {   // BGRA -> BGR, mirrored horizontally
-                        const BYTE* q = src + (size_t)(w_ - 1 - x) * 4;
-                        dst[3 * x] = q[0]; dst[3 * x + 1] = q[1]; dst[3 * x + 2] = q[2];
+                    if (fmt_ == PixelFmt::L8) {
+                        for (int x = 0; x < w_; ++x) {   // L8 -> mirrored BGR (Y, Y, Y)
+                            uint8_t v = src[w_ - 1 - x];
+                            dst[3 * x] = dst[3 * x + 1] = dst[3 * x + 2] = v;
+                        }
+                    } else if (fmt_ == PixelFmt::L16) {
+                        const uint16_t* src16 = reinterpret_cast<const uint16_t*>(src);
+                        for (int x = 0; x < w_; ++x) {   // L16 -> mirrored BGR (top 8 bits)
+                            uint8_t v = uint8_t(src16[w_ - 1 - x] >> 8);
+                            dst[3 * x] = dst[3 * x + 1] = dst[3 * x + 2] = v;
+                        }
+                    } else {
+                        for (int x = 0; x < w_; ++x) {   // BGRA -> BGR, mirrored horizontally
+                            const BYTE* q = src + (size_t)(w_ - 1 - x) * 4;
+                            dst[3 * x] = q[0]; dst[3 * x + 1] = q[1]; dst[3 * x + 2] = q[2];
+                        }
                     }
                 }
                 {

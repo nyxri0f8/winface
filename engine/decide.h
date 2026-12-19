@@ -33,6 +33,9 @@ struct Params {
     // 0 off, 1 measure only (logged, never blocks), 2 enforce
     int flash_mode = 0;
     float flash_min = 0.015f;     // the flashed colour channel must rise >= 1.5 % more than the other two
+    // IR mode: active 850nm/940nm sensor (skip RGB-trained MiniFASNet & screen flash; optional fast unlock)
+    bool infrared = false;
+    bool ir_fast_unlock = true;
 };
 
 // flash timeline (ms from Status::flash_t0): baseline, colour 1, gap, colour 2, tail for late frames
@@ -71,7 +74,9 @@ bool flash_response_ok(const std::array<float, 3>& before, const std::array<floa
 
 class Engine {
 public:
-    Engine(Recognizer& rec, Texture& tex, std::map<std::string, std::vector<Embedding>> profiles, Params p = {});
+    Engine(Recognizer& rec, Texture* tex, std::map<std::string, std::vector<Embedding>> profiles, Params p = {});
+    Engine(Recognizer& rec, Texture& tex, std::map<std::string, std::vector<Embedding>> profiles, Params p = {})
+        : Engine(rec, &tex, std::move(profiles), p) {}
     void reset(double now_ms);
     // one camera frame; `faces` sorted largest first (the engine only uses the nearest face)
     // frame_ts: when the camera delivered the frame (same clock); used to line frames up with the flash
@@ -97,7 +102,7 @@ private:
     std::string turn_desc_;
 
     Recognizer& rec_;
-    Texture& tex_;
+    Texture* tex_;
     std::map<std::string, std::vector<Embedding>> profiles_;
     Params p_;
     Status st_;
@@ -109,6 +114,7 @@ private:
     bool hold_ = false;
     std::vector<Pt> pts0_;
     double w0_ = 1;
+    double ir_peak_luma_ = 0;
     // diagnostics for "why didn't it match" (logged on timeout)
     int n_face_ = 0, n_in_ = 0, n_far_ = 0, n_close_ = 0, n_side_ = 0;
     float best_score_ = -1, tex_at_best_ = 0;

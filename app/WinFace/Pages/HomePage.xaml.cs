@@ -107,10 +107,9 @@ public partial class HomePage : UserControl
             var e = await Backend.Run("cameras");
             if (e is { } j && j.TryGetProperty("list", out var list))
             {
-                var usable = list.EnumerateArray().Where(c => c.Bool("usable")).Select(c => c.Str("name")).ToList();
-                bool infraredOnly = usable.Count == 0 && list.EnumerateArray().Any(c => c.Bool("infrared"));
+                var usable = list.EnumerateArray().Where(c => c.Bool("usable"))
+                    .Select(c => c.Bool("infrared") ? $"{c.Str("name")} (IR)" : c.Str("name")).ToList();
                 cam = usable.Count > 0 ? (Check.Ok, string.Join(", ", usable))
-                    : infraredOnly ? (Check.Bad, "Only an infrared (Windows Hello) sensor was found - WinFace needs a normal colour camera.")
                     : (Check.Bad, "Only virtual cameras found - a real USB/built-in camera is required.");
             }
         }

@@ -31,10 +31,12 @@ $files = [ordered]@{
     (Join-Path $repo 'assets\tile.bmp')       = 'assets\tile.bmp'
     (Join-Path $repo 'install\RECOVERY.md')   = 'RECOVERY.md'
 }
-foreach ($m in 'face_detector.onnx', 'face_landmarks_detector.onnx', 'arcface_int8.onnx', 'fas_v1se_s4.0.onnx',
+foreach ($m in 'face_detector.onnx', 'face_landmarks_detector.onnx', 'fas_v1se_s4.0.onnx',
                'fas_v2_s2.7.onnx', 'canonical_face.bin') {
     $files[(Join-Path $repo "models\runtime\$m")] = "models\$m"
 }
+$recog = if (Test-Path (Join-Path $repo "models\runtime\arcface_int8.onnx")) { 'arcface_int8.onnx' } else { 'w600k_r50.onnx' }
+$files[(Join-Path $repo "models\runtime\$recog")] = "models\$recog"
 
 # ---------------------------------------------------------------- pre-flight (changes nothing)
 Write-Host "Pre-flight checks"

@@ -37,16 +37,18 @@ public partial class SettingsPage : UserControl
 
         Cameras.Items.Clear();
         var auto = new Cam("Automatic", "auto", true);
-        Cameras.Items.Add(CamItem(auto, "The first colour camera that works; remembered when you add a face", true));
+        Cameras.Items.Add(CamItem(auto, "The first IR or colour camera that works; remembered when you add a face", true));
         bool any = false;
         var e = await Backend.Run("cameras");
         if (e is { } j && j.TryGetProperty("list", out var list))
             foreach (var c in list.EnumerateArray())
             {
                 any = true;
-                var cam = new Cam(c.Str("name"), c.Str("id"), c.Bool("usable"));
-                string note = cam.Usable ? "Colour camera" : c.Bool("infrared") ? "Infrared (Windows Hello) sensor - not supported, needs a colour camera"
-                                                                              : "Virtual camera - not allowed";
+                bool ir = c.Bool("infrared");
+                string label = ir ? $"{c.Str("name")} (IR)" : c.Str("name");
+                var cam = new Cam(label, c.Str("id"), c.Bool("usable"));
+                string note = cam.Usable ? (ir ? "Infrared (Windows Hello) camera" : "Colour camera")
+                                         : "Virtual camera - not allowed";
                 var item = CamItem(cam, note, cam.Usable);
                 Cameras.Items.Add(item);
                 if (cam.Usable && _st.Camera.Length > 0 && cam.Id.Contains(_st.Camera, StringComparison.OrdinalIgnoreCase)) item.IsSelected = true;
