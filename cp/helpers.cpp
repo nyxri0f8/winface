@@ -89,7 +89,11 @@ HRESULT build_serialization(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, bool local_
         hr = pack_kiul(cpus, domain, user, pw, &out->rgbSerialization, &out->cbSerialization);
         SecureZeroMemory(pw.data(), pw.size() * sizeof(wchar_t));
     } else {
-        DWORD flags = CRED_PACK_PROTECTED_CREDENTIALS | CRED_PACK_ID_PROVIDER_CREDENTIALS;
+        // CPUS_CREDUI: pack the password only (protected). With CRED_PACK_ID_PROVIDER_CREDENTIALS the marshaled
+        // identity goes into BOTH fields, so the password CredUnPackAuthenticationBuffer hands back is a
+        // "@@..." blob instead of the password and the app's LogonUser fails with 1326.
+        DWORD flags = CRED_PACK_PROTECTED_CREDENTIALS;
+        if (cpus != CPUS_CREDUI) flags |= CRED_PACK_ID_PROVIDER_CREDENTIALS;
         DWORD cb = 0;
         CredPackAuthenticationBufferW(flags, (LPWSTR)qualified.c_str(), (LPWSTR)password.c_str(), nullptr, &cb);
         if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) return HRESULT_FROM_WIN32(GetLastError());
