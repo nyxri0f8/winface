@@ -25,6 +25,7 @@ Config Config::load() {
     c.enabled = reg_dword(k, L"Enabled", 0) == 1;
     c.scenarios = reg_dword(k, L"Scenarios", 1);
     c.test_mode = reg_dword(k, L"TestMode", 0) == 1;
+    c.cred_ui = reg_dword(k, L"CredUi", 0) == 1;
     wchar_t sid[256] = {};
     DWORD sz = sizeof sid, type = 0;
     if (RegQueryValueExW(k, L"UserSid", nullptr, &type, (BYTE*)sid, &sz) == ERROR_SUCCESS && type == REG_SZ) c.user_sid = sid;
@@ -121,6 +122,12 @@ bool extra_checks_due(const Config& c, LockState& s, int fails, unsigned rnd, DW
     if (s.extra_done >= s.extra_plan) return false;
     // spread them over the day: ~1 in 4 unlocks, and catch up in the evening so the day's checks still happen
     return (rnd & 0xFFFF) % 4 == 0 || hour >= 19;
+}
+
+bool signin_was_face(ULONGLONG now, ULONGLONG last_face_serve, ULONGLONG boot) {
+    if (last_face_serve == 0 || now <= last_face_serve) return false;
+    if (last_face_serve < boot) return false;                              // face unlock from before this restart
+    return now - last_face_serve < 120ULL * 10000000ULL;
 }
 
 std::wstring lockout_reason(const Config& c, const LockState& s, ULONGLONG now, ULONGLONG boot) {

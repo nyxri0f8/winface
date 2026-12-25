@@ -183,12 +183,22 @@ bool dpapi_store(const std::wstring& pw, std::wstring& err) {
     std::wstring dir = dpapi_path();
     CreateDirectoryW(dir.c_str(), nullptr);
     if (!write_file(dir + L"\\secret.dpapi", blob)) { err = L"cannot write secret.dpapi"; return false; }
+    // second copy in the data folder: the Windows Security prompt (CredUI) is hosted by a broker process whose
+    // profile folder is not always the user's, so it reads the copy it can see there
+    write_file(data_dir() + L"\\secret.dpapi", blob);
     return true;
 }
 
 bool dpapi_load(SecurePassword& out, std::wstring& err) {
     std::vector<BYTE> blob;
-    if (!read_file(dpapi_path() + L"\\secret.dpapi", blob)) { err = L"no secret.dpapi"; return false; }
+    std::wstring tried;
+    bool found = false;
+    for (const std::wstring& dir : {dpapi_path(), data_dir()}) {
+        if (dir.empty()) continue;
+        if (read_file(dir + L"\\secret.dpapi", blob)) { found = true; break; }
+        tried += (tried.empty() ? L"" : L", ") + dir;
+    }
+    if (!found) { err = L"no secret.dpapi in " + tried; return false; }
     DATA_BLOB in{(DWORD)blob.size(), blob.data()}, outb{};
     if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &outb)) { err = L"CryptUnprotectData failed"; return false; }
     out.value.assign((const wchar_t*)outb.pbData, outb.cbData / sizeof(wchar_t));
@@ -198,8 +208,9 @@ bool dpapi_load(SecurePassword& out, std::wstring& err) {
 }
 
 void erase_password_files() {
-    std::wstring t = data_dir() + L"\\secret.tpm", d = dpapi_path() + L"\\secret.dpapi";
+    std::wstring t = data_dir() + L"\\secret.tpm", d = dpapi_path() + L"\\secret.dpapi", d2 = data_dir() + L"\\secret.dpapi";
     DeleteFileW(t.c_str());
+    DeleteFileW(d2.c_str());
     if (!dpapi_path().empty()) {
         DeleteFileW(d.c_str());
         RemoveDirectoryW(dpapi_path().c_str());

@@ -9,7 +9,12 @@ add_compile_definitions(UNICODE _UNICODE NOMINMAX ORT_API_MANUAL_INIT)
 add_compile_options(/W4 /permissive- /EHsc /utf-8 /guard:cf /sdl)
 add_link_options(/guard:cf /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA)
 
-set(ORT_DIR ${CMAKE_SOURCE_DIR}/third_party/onnxruntime-win-x64-1.24.4)
+# ARM64 build: use the ARM64 ONNX Runtime when the toolchain targets ARM64
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)" OR CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
+    set(ORT_DIR ${CMAKE_SOURCE_DIR}/third_party/onnxruntime-win-arm64-1.24.4)
+else()
+    set(ORT_DIR ${CMAKE_SOURCE_DIR}/third_party/onnxruntime-win-x64-1.24.4)
+endif()
 
 add_library(fgengine STATIC
     engine/camera.cpp engine/geom.cpp engine/onnx.cpp engine/facemesh.cpp engine/recog.cpp engine/decide.cpp

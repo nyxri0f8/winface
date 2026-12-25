@@ -15,7 +15,7 @@
     <Product>WinFace</Product>
     <Description>Face unlock for Windows</Description>
     <Copyright>Apache License 2.0</Copyright>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier>win-arm64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>

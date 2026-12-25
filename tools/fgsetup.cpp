@@ -405,7 +405,7 @@ static int erase() {
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WinFace", 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS) {
         for (const wchar_t* v : {L"UserSid", L"TestMode", L"Scenarios", L"Camera", L"SearchMs", L"ChallengeMs", L"MaxFails",
                                  L"Strictness", L"Sounds", L"Action", L"FlashCheck", L"PinAfterRestart", L"PinAfterHours",
-                                 L"IntruderPhotos", L"CameraInstance", L"ExtraChecks"})
+                                 L"IntruderPhotos", L"CameraInstance", L"ExtraChecks", L"CredUi"})
             RegDeleteValueW(k, v);
         RegCloseKey(k);
     }
@@ -498,7 +498,10 @@ static int migrate() {
 static int auth_event() {
     auto s = fgcp::LockState::load();
     ULONGLONG now = fgcp::filetime_now();
-    bool by_face = s.last_face_serve != 0 && now - s.last_face_serve < 120ULL * 10000000ULL;
+    // a face unlock can only explain THIS sign-in if it happened after the last boot: a face unlock from before a
+    // restart would otherwise make the PIN sign-in right after that restart look like a face unlock, and the
+    // "PIN required after a restart" pause would never be cleared
+    bool by_face = fgcp::signin_was_face(now, s.last_face_serve, fgcp::boot_filetime());
     fgcp::LockState::set_qword(L"LastUnlock", now);
     if (!by_face) {
         fgcp::LockState::set_qword(L"LastStrongAuth", now);
@@ -679,8 +682,15 @@ static int intruders(const std::wstring& sub, const std::wstring& id) {
 static int mode(const std::wstring& m) {
     if (m == L"off") { set_reg(L"Enabled", 0); set_reg(L"TestMode", 0); }
     else if (m == L"test") { set_reg(L"Enabled", 1); set_reg(L"Scenarios", 1); set_reg(L"TestMode", 1); }
-    else if (m == L"lock") { set_reg(L"Enabled", 1); set_reg(L"Scenarios", 2); set_reg(L"TestMode", 0); }
-    else return fail("mode must be off | test | lock", 1);
+    else if (m == L"lock") {
+        // keep the Windows Security prompt switched on if it was: it needs TestMode (user-scope DPAPI password)
+        bool cred = fgcp::Config::load().cred_ui;
+        set_reg(L"Enabled", 1); set_reg(L"Scenarios", 2); set_reg(L"TestMode", cred ? 1 : 0);
+    }
+    // Windows Security credential prompts (CredUI) on top of whatever the lock screen is set to
+    else if (m == L"cred") { set_reg(L"CredUi", 1); set_reg(L"TestMode", 1); set_reg(L"Enabled", 1); }
+    else if (m == L"nocred") { set_reg(L"CredUi", 0); set_reg(L"TestMode", fgcp::Config::load().scenarios & 1 ? 1 : 0); }
+    else return fail("mode must be off | test | lock | cred | nocred", 1);
     say(("mode " + utf8(m)).c_str(), "{\"t\":\"done\",\"ok\":true}");
     return 0;
 }
@@ -727,15 +737,16 @@ static int status() {
         snprintf(b, sizeof b, "{\"t\":\"status\",\"mode\":\"%s\",\"linked\":%s,\"password\":%s,\"camera\":%s,\"search_ms\":%lu,"
                  "\"challenge_ms\":%lu,\"max_fails\":%lu,\"strictness\":%lu,\"sounds\":%s,\"action\":%s,\"flash\":%lu,"
                  "\"pin_after_restart\":%s,\"pin_after_hours\":%lu,\"intruder_photos\":%s,\"events_task\":%s,\"camera_pinned\":%s,"
-                 "\"fails\":%lu,\"intruders\":%zu,\"extra_checks\":%lu,",
+                 "\"fails\":%lu,\"intruders\":%zu,\"extra_checks\":%lu,\"credui\":%s,",
                  m, c.user_sid.empty() ? "false" : "true", pw ? "true" : "false", jstr(c.camera).c_str(), c.search_ms,
                  c.challenge_ms, c.max_fails, c.strictness, c.sounds ? "true" : "false", c.action ? "true" : "false", c.flash,
                  c.pin_after_restart ? "true" : "false", c.pin_after_hours, c.intruder_photos ? "true" : "false",
                  c.events_task ? "true" : "false", c.camera_instance.empty() ? "false" : "true", ls.fails, fgcp::intruder_list().size(),
-                 c.extra_checks);
+                 c.extra_checks, c.cred_ui ? "true" : "false");
         emit(std::string(b) + "\"locked\":" + jstr(lock) + ",\"camera_changed\":" + jstr(ls.camera_changed) + ",\"faces\":" + faces + "]}");
     } else {
         printf("mode: %s  faces: %zu/%zu  password: %s  camera: %ls\n", m, p.size(), kMaxProfiles, pw ? "saved" : "none", c.camera.c_str());
+        printf("Windows Security prompt (CredUI): %s\n", c.cred_ui ? "on" : "off");
         printf("search %lu ms, head turn %lu ms, max fails %lu, strictness %lu, sounds %d\n", c.search_ms, c.challenge_ms,
                c.max_fails, c.strictness, c.sounds);
     }
