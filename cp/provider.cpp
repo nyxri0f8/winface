@@ -38,7 +38,7 @@ public:
         // for a plain lock too). Face is always just one option: PIN/password tiles are never hidden.
         bool screen = cpus == CPUS_UNLOCK_WORKSTATION || cpus == CPUS_LOGON;
         bool allowed = cfg_.enabled && !cfg_.user_sid.empty() &&
-                       ((cpus == CPUS_CREDUI && (cfg_.scenarios & 1)) || (screen && (cfg_.scenarios & 2)));
+                       ((cpus == CPUS_CREDUI && ((cfg_.scenarios & 1) || cfg_.cred_ui)) || (screen && (cfg_.scenarios & 2)));
         log_event(L"SetUsageScenario %d -> %s", (int)cpus, allowed ? L"active" : L"inactive");
         if (!allowed) return E_NOTIMPL;
         cpus_ = cpus;

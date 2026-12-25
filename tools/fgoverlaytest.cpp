@@ -354,6 +354,18 @@ int cmd_security() {
     Config c4 = c; c4.events_task = false;
     check(lockout_reason(c4, r, now, boot).empty(), "without the sign-in events task the PIN-time rules stay off");
 
+    printf("sign-in events: face unlock vs PIN / password\n");
+    check(signin_was_face(now, now - 30ULL * 10000000ULL, boot), "face unlock 30 s ago, in this boot: face");
+    check(!signin_was_face(now, now - 300ULL * 10000000ULL, boot), "face unlock 5 min ago: PIN / password");
+    check(!signin_was_face(now, 0, boot), "no face unlock recorded: PIN / password");
+    // the restart case: face unlock 60 s ago, then a reboot, then the PIN sign-in 85 s after that unlock
+    {
+        const ULONGLONG boot2 = now - 25ULL * 10000000ULL;   // booted 25 s ago
+        check(!signin_was_face(now, now - 60ULL * 10000000ULL, boot2),
+              "face unlock from before the restart does not explain the PIN sign-in after it");
+        check(signin_was_face(now, now - 10ULL * 10000000ULL, boot2), "face unlock after the restart does");
+    }
+
     printf("extra checks: randomly 2-3 times a day + after 2 failures\n");
     {
         Config e;

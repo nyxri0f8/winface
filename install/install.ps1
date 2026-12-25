@@ -26,12 +26,12 @@ $files = [ordered]@{
     (Join-Path $build 'fgsetup.exe')      = 'fgsetup.exe'
     (Join-Path $build 'fgcredtest.exe')   = 'fgcredtest.exe'
     (Join-Path $build 'fgsound.exe')      = 'fgsound.exe'
-    (Join-Path $repo 'third_party\onnxruntime-win-x64-1.24.4\lib\onnxruntime.dll') = 'onnxruntime.dll'
+    (Join-Path $repo 'third_party\onnxruntime-win-arm64-1.24.4\lib\onnxruntime.dll') = 'onnxruntime.dll'
     (Join-Path $repo 'assets\sfx_unlock.wav') = 'assets\sfx_unlock.wav'
     (Join-Path $repo 'assets\tile.bmp')       = 'assets\tile.bmp'
     (Join-Path $repo 'install\RECOVERY.md')   = 'RECOVERY.md'
 }
-foreach ($m in 'face_detector.onnx', 'face_landmarks_detector.onnx', 'arcface_int8.onnx', 'fas_v1se_s4.0.onnx',
+foreach ($m in 'face_detector.onnx', 'face_landmarks_detector.onnx', 'w600k_r50.onnx', 'fas_v1se_s4.0.onnx',
                'fas_v2_s2.7.onnx', 'canonical_face.bin') {
     $files[(Join-Path $repo "models\runtime\$m")] = "models\$m"
 }
@@ -52,10 +52,10 @@ $isPcm = [Text.Encoding]::ASCII.GetString($wav, 0, 4) -eq 'RIFF' -and [Text.Enco
          [BitConverter]::ToUInt16($wav, 20) -eq 1
 Test $isPcm "sfx_unlock.wav is a PCM WAV ($([math]::Round($wav.Length / 1KB)) KB)"
 
-# 64-bit DLL (LogonUI is 64-bit)
+# 64-bit DLL for the native architecture (LogonUI is ARM64 on this PC)
 $pe = [IO.File]::ReadAllBytes((Join-Path $build 'WinFaceCP.dll'))
 $peOff = [BitConverter]::ToInt32($pe, 0x3C)
-Test ([BitConverter]::ToUInt16($pe, $peOff + 4) -eq 0x8664) "WinFaceCP.dll is x64"
+Test ([BitConverter]::ToUInt16($pe, $peOff + 4) -eq 0xAA64) "WinFaceCP.dll is ARM64"
 
 # optional deep check with the dev tool: load the DLL and create the provider exactly like LogonUI would
 $probe = Join-Path $build 'fgoverlaytest.exe'

@@ -17,7 +17,7 @@
 #define ModelUrl "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip"
 #define ModelZipSha "80ffe37d8a5940d59a7384c201a2a38d4741f2f3c51eef46ebb28218a7b0ca2f"
 #define ModelSha "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43"
-#define DotnetUrl "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe"
+#define DotnetUrl "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-arm64.exe"
 
 [Setup]
 AppId={{6F0D5A3E-2B7C-4E9A-9C41-57E1B2A8D0F4}
@@ -31,11 +31,11 @@ DefaultDirName={autopf}\WinFace
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=admin
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
 MinVersion=10.0.18362
 OutputDir={#Root}\dist
-OutputBaseFilename=WinFace-Setup-{#AppVersion}
+OutputBaseFilename=WinFace-Setup-{#AppVersion}-arm64
 SetupIconFile={#Root}\app\WinFace\winface.ico
 UninstallDisplayIcon={app}\WinFace.exe
 UninstallDisplayName={#AppName}
@@ -59,7 +59,7 @@ Source: "{#Build}\WinFaceCP.dll";  DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Build}\fgsetup.exe";     DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Build}\fgcredtest.exe";  DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Build}\fgsound.exe";     DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Root}\third_party\onnxruntime-win-x64-1.24.4\lib\onnxruntime.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\third_party\onnxruntime-win-arm64-1.24.4\lib\onnxruntime.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; redistributable models (Apache 2.0) - the InsightFace one is downloaded, see [Code]
 Source: "{#Root}\models\runtime\face_detector.onnx";           DestDir: "{app}\models"; Flags: ignoreversion
 Source: "{#Root}\models\runtime\face_landmarks_detector.onnx"; DestDir: "{app}\models"; Flags: ignoreversion
@@ -93,6 +93,9 @@ Root: HKLM64; Subkey: "SOFTWARE\Classes\CLSID\{#Clsid}\InprocServer32"; ValueTyp
 Root: HKLM64; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{#Clsid}"; ValueType: string; ValueName: ""; ValueData: "WinFace"; Flags: uninsdeletekey
 ; settings: a fresh install starts OFF (the app switches it on after setup); updates keep everything
 Root: HKLM64; Subkey: "SOFTWARE\WinFace"; ValueType: dword; ValueName: "Enabled"; ValueData: "0"; Flags: createvalueifdoesntexist uninsdeletekey
+; ARM64 build: GitHub only ships x64 installers, so an auto-update would replace these ARM64 binaries with x64
+; ones and face unlock would stop working. Automatic updates are switched off for this build.
+Root: HKCU; Subkey: "Software\WinFace"; ValueType: dword; ValueName: "AutoUpdate"; ValueData: "0"; Flags: createvalueifdoesntexist
 
 [Icons]
 Name: "{autoprograms}\WinFace"; Filename: "{app}\WinFace.exe"; Comment: "Face unlock for Windows"
@@ -392,10 +395,13 @@ begin
     Icacls('"' + Data + '" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX');
     Icacls('"' + LogFile + '" /grant *S-1-5-32-545:M');
     { the SYSTEM task that reports PIN / password sign-ins (PIN after restart / after 48 h / after failed attempts) }
-    if not Exec(ExpandConstant('{app}\fgsetup.exe'), 'update-task install', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-      Log('update task not installed: ' + IntToStr(Code));
+    { ARM64 build: the auto-update task is NOT installed (GitHub only has x64 installers, see [Registry]) }
+    Exec(ExpandConstant('{app}\fgsetup.exe'), 'update-task remove', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Log('update-task remove: ' + IntToStr(Code));
     if not Exec(ExpandConstant('{app}\fgsetup.exe'), 'events-task install', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-      Log('events task not installed: ' + IntToStr(Code));
+      Log('events task not installed: ' + IntToStr(Code))
+    else
+      Log('events task installed: ' + IntToStr(Code));
     { a developer install from install.ps1 lived in Program Files\WinFace: the registration now points here }
     Old := ExpandConstant('{commonpf64}\FaceGate');   { the product's name before v1.0 }
     if DirExists(Old) and (CompareText(Old, ExpandConstant('{app}')) <> 0) then

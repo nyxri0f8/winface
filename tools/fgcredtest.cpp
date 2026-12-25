@@ -44,6 +44,16 @@ int wmain() {
     std::wstring plain(npl + 1, L'\0');
     const wchar_t* pass = pw.c_str();
     if (npl && CredUnprotectW(FALSE, pw.data(), np, plain.data(), &npl)) pass = plain.c_str();
+    {   // diagnostics: never print the password itself
+        CRED_PROTECTION_TYPE pt = CredUnprotected;
+        CredIsProtectedW(pw.data(), &pt);
+        DWORD probe = 0, e = 0;
+        BOOL p = CredUnprotectW(FALSE, pw.data(), np, nullptr, &probe);
+        e = GetLastError();
+        printf("password field: %lu chars, protected=%s, CredUnprotect probe=%s (err %lu, needs %lu)\n", np,
+               pt == CredUnprotected ? "no" : "yes", p ? "ok" : "no", e, probe);
+        printf("plaintext: %zu chars\n", pass == plain.c_str() ? plain.size() : wcslen(pw.c_str()));
+    }
     std::wstring u = user, d = domain;
     // Microsoft-account credentials carry a *marshaled* user name ("@@..."); decode it to the real name
     if (u.rfind(L"@@", 0) == 0) {

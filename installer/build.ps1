@@ -18,7 +18,7 @@ $cmake = Find-Tool 'cmake' @("$env:ProgramFiles\CMake\bin\cmake.exe")
 $iscc  = Find-Tool 'ISCC' @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")
 
 Step "C++ components (WinFaceCP.dll, fgsetup, fgsound, ...)"
-& $cmake -S . -B build | Out-Null
+& $cmake -S . -B build -A ARM64 | Out-Null
 & $cmake --build build --config Release
 if ($LASTEXITCODE) { throw 'C++ build failed' }
 
